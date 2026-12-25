@@ -92,7 +92,13 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           (yes || true) | "$sdk" --licenses >/dev/null
           "$sdk" --install "ndk;$NDK_VERSION" "platforms;android-35" "platforms;android-36" "build-tools;$BUILD_TOOLS" >/dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          ndk=$ANDROID_HOME/ndk/$NDK_VERSION
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          # boring-sys 用 libclang 读头文件生成绑定。Ubuntu 24.04 自带的 18 版读 32 位安卓目标得到空文件
+          # （编译报 unresolved import `_bindgen_ty_1`），改用 NDK 自带、和头文件配套的那份
+          libclang=$ndk/toolchains/llvm/prebuilt/linux-x86_64/lib
+          [ -f "$libclang/libclang.so" ] || { echo "NDK 里没有 libclang.so" >&2; exit 1; }
+          echo "LIBCLANG_PATH=$libclang" >> "$GITHUB_ENV"
 
       # 内核没变就不重编；版本号编进了内核的 User-Agent，所以也算进 key
       - name: Cache core (aar)
