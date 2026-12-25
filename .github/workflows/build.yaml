@@ -1,0 +1,122 @@
+name: build
+
+# 安卓电视版安装包：一个 APK 同时带 armeabi-v7a 与 arm64-v8a，最低安卓 6。
+# 打 tag（v0.2.0）或手动触发；产物只放在 Actions artifacts，不发布。
+# 需要的 secret 由 scripts/setup-ci.sh 一次配好：CORE_DEPLOY_KEY、KEYSTORE、KEY_ALIAS、STORE_PASSWORD、KEY_PASSWORD。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NDK_VERSION: '28.2.13676358'
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # 版本号：tag 去掉 v，没有 tag 就用 app/build.gradle.kts 里的缺省值。
+      # versionCode 由版本号算出（0.2.0 → 200、1.0.3 → 10003），版本号变大它就变大，不用另外记
+      - name: Resolve version and core commit
+        id: meta
+        run: |
+          ver=$(sed -nE 's/.*"tvVersion"\) as String\?\) \?: "([^"]+)".*/\1/p' app/build.gradle.kts)
+          [ "$GITHUB_REF_TYPE" = tag ] && ver=${GITHUB_REF_NAME#v}
+          [[ $ver =~ ^([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]] || { echo "版本号要写成 1.2.3：$ver" >&2; exit 1; }
+          code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
+          { echo "version=$ver"; echo "code=$code"; echo "core=$(git rev-parse HEAD:core)"; } | tee -a "$GITHUB_OUTPUT"
+
+      # 先查签名：Gradle 找不到密钥会退回调试签名，每次构建都不一样，装过的电视就没法升级
+      - name: Setup keystore
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "缺少签名密钥：先在本机跑一次 scripts/setup-ci.sh" >&2; exit 1; }
+          echo "$KEYSTORE" | base64 --decode > app/keystore.jks
+          { echo "keyAlias=$KEY_ALIAS"; echo "storePassword=$STORE_PASSWORD"; echo "keyPassword=$KEY_PASSWORD"; } >> local.properties
+
+      # 内核在私有仓库（子模块 core/）：按子模块记下的提交，用只读部署密钥取
+      - name: Checkout core
+        uses: actions/checkout@v6
+        with:
+          repository: mmwx-group/meowX-core-rs
+          ref: ${{ steps.meta.outputs.core }}
+          path: core
+          ssh-key: ${{ secrets.CORE_DEPLOY_KEY }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Setup Android SDK packages
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35" "platforms;android-36" >/dev/null
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # 内核没变就不重编；版本号编进了内核的 User-Agent，所以也算进 key
+      - name: Cache core (aar)
+        id: aar
+        uses: actions/cache@v5
+        with:
+          path: core/build/MeowRustTunnel-multi.aar
+          key: core-${{ steps.meta.outputs.core }}-${{ steps.meta.outputs.version }}-ndk${{ env.NDK_VERSION }}
+
+      - name: Setup Rust
+        if: steps.aar.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi, aarch64-linux-android
+
+      # 托管机只剩十几 GB，两种架构的 release + LTO 可能写满；编完把几个 GB 的中间产物删掉
+      - name: Build core (aar)
+        if: steps.aar.outputs.cache-hit != 'true'
+        env:
+          MEOWX_APP_VERSION: ${{ steps.meta.outputs.version }}
+          MEOWX_ANDROID_API: '23'
+          MEOWX_ANDROID_ABIS: armeabi-v7a arm64-v8a
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          bash core/build.sh
+          rm -rf core/target
+          df -h /
+
+      - name: Build APK
+        run: ./gradlew :app:assembleRelease -PtvVersion=${{ steps.meta.outputs.version }} -PtvCode=${{ steps.meta.outputs.code }}
+
+      - name: Check and rename
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs --min-sdk-version 23 "$apk" | tee signer.txt
+          grep -q 'v1 scheme (JAR signing): true' signer.txt || { echo "没有 v1 签名，安卓 6 装不上" >&2; exit 1; }
+          ! grep -q 'CN=Android Debug' signer.txt || { echo "用的是调试签名" >&2; exit 1; }
+          "$tools/aapt2" dump badging "$apk" | tee badging.txt | grep -E '^package|SdkVersion|native-code'
+          grep -q "native-code: 'arm64-v8a' 'armeabi-v7a'" badging.txt || { echo "少了一种架构" >&2; exit 1; }
+          mkdir -p dist
+          cp "$apk" "dist/MeowX-TV-${{ steps.meta.outputs.version }}.apk"
+          sha256sum dist/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.apk
+          archive: false
+          overwrite: true

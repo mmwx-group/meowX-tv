@@ -1,0 +1,77 @@
+# MeowX TV（安卓电视 / 盒子）
+
+MeowX 的安卓电视版：手机扫码登录、网页导入、多份配置、换节点、分应用代理、开机自动连接、App 内更新。设计、测试结果和踩过的坑见 miaomiaowuC 仓库的 `Design/android-tv.md`。
+
+- 最低安卓 6（API 23），一个安装包同时带 `armeabi-v7a` 与 `arm64-v8a`
+- 内核用 meowX-core-rs（Rust），跑在单独的 `:core` 进程
+- 除内核外不引第三方库，包括 AndroidX：新版默认最低安卓 7
+
+## 编译
+
+取代码要带子模块（内核在私有仓库 meowX-core-rs）：`git clone --recurse-submodules …`。
+
+先编内核（要装 Rust 目标 `armv7-linux-androideabi`、`aarch64-linux-android`，NDK 28.2.13676358）：
+
+```sh
+cd core
+MEOWX_ANDROID_API=23 MEOWX_ANDROID_ABIS="armeabi-v7a arm64-v8a" bash build.sh
+```
+
+再编 App。内核在别的工作树时，把目录写在 `local.properties` 的 `core.dir`：
+
+```sh
+./gradlew :app:assembleRelease
+```
+
+版本号和更新清单可以在命令行改，发新版时版本号必须变大：
+
+```sh
+./gradlew :app:assembleRelease -PtvCode=3 -PtvVersion=0.2.0
+./gradlew :app:assembleRelease -PupdateUrl=http://…/latest.json   # 联调更新时用自己的清单
+```
+
+本机编的包用调试签名，只能自己测；和发布签名的包互相覆盖不了，换过去要先卸载。
+
+## 用 GitHub Actions 打包
+
+推 tag（`v0.2.0`）或在 Actions 页手动运行 `build`，产物是 `MeowX-TV-<版本>.apk`，在该次运行的 Artifacts 里。版本号取自 tag，手动运行时取 `app/build.gradle.kts` 里的缺省值；`versionCode` 由版本号算出（0.2.0 → 200）。
+
+第一次用之前跑一次 `scripts/setup-ci.sh`：生成发布签名（存在 `~/.config/meowx/android-tv-release.*`，**一定要备份**）、给内核仓库加只读部署密钥，并写进本仓库的 Actions secrets。
+
+升级内核：在 `core/` 里切到新提交并推上去，再提交子模块指针。
+
+更新清单里电视版的写法，安装包必须和清单在同一个站点：
+
+```json
+{"platforms": {"android-tv": {"version": "0.2.0", "files": [{"kind": "apk", "url": "…", "sha256": "…", "size": 0}]}}}
+```
+
+## 真机测试
+
+电视打开「开发者选项 → 网络 ADB / USB 调试」，电脑与电视在同一个局域网：
+
+```sh
+adb connect <电视 IP>:5555
+scripts/tv.sh install <电视 IP>:5555
+scripts/tv.sh import  <电视 IP>:5555 '<订阅地址>'
+```
+
+也可以不用 `import`：用手机上的 MeowX 扫电视上的二维码（安卓手机版要用 `feat/tv-send` 分支编的），或在电视上选「网页导入」，用手机浏览器粘贴订阅地址。然后点「连接」。没有授权弹窗时会显示引导页，先试「一键授权」，在电视弹出的调试确认里勾「一律允许」再同意；不行再运行 `scripts/tv.sh allow <电视 IP>:5555`，电视会自动连上。
+
+先走一遍完整流程：安装 → 扫码 → 连接 → 换节点 → 拔电重启，看会不会自动连上。然后看这几项（在「设置 → 诊断与测速」里）：
+
+1. 「诊断」拍张照。
+2. 「加密测速」记下数字。
+3. 不连时点一次「下载测速」，连上后再点一次。外网测速点不稳时，用 `scripts/tv.sh speed <电视 IP>:5555 http://…` 换成自己的大文件（明文 HTTP，要公网地址，局域网地址不进隧道）。
+4. 连着放 1 小时 4K，回来看「保活记录」：显示「进程被杀」就是没过。被杀后会自动恢复，约 1 秒；一分钟内反复被杀时，系统会把间隔拉长到 4、16、64 秒。
+5. 遥控器待机再唤醒、网线换 Wi-Fi 各一次，看还能不能上网。
+6. 连着时用手机投屏一次。
+7. 「设置 → 分应用代理」里把一个播放器设成不走代理，看它还能不能放片。
+
+做完运行 `scripts/tv.sh report <电视 IP>:5555`，会把系统信息、内存、被系统杀掉的记录和日志存成一个文件。日志里可能带出错节点的名字或地址，发给别人前看一眼。
+
+## 许可
+
+GPL-3.0，见 `LICENSE`。`core/VpnRoutes.kt` 与 VPN 服务的写法沿用 meowX-android。
+
+节点名里的旗帜在系统字体缺字时用 `assets/flags` 里的图片，来自 [Twemoji](https://github.com/jdecked/twemoji)（CC-BY 4.0），由 `tools/flags.swift` 生成。

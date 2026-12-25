@@ -1,0 +1,10 @@
+<resources>
+    <color name="bg">#0B0A10</color>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">#FFB3CD</item>
+        <!-- 有的盒子带状态栏。导航栏不藏：一藏，系统就弹一个要用手点掉的说明，遥控器点不到 -->
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+</resources>
