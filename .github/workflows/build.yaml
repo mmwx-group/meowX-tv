@@ -41,6 +41,13 @@ jobs:
       run:
         shell: bash   # 容器里缺省是 sh
     steps:
+      # lax 和别的仓库共用磁盘，写满了会把别人正在跑的任务一起弄死，不够就别开始
+      - name: Check free disk space
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          echo "剩余 ${free}G"
+          [ "$free" -ge 8 ] || { echo "打包机 lax 剩余空间不到 8G，先清理再重跑" >&2; exit 1; }
+
       - name: Install build dependencies
         run: |
           apt-get update -q
@@ -63,16 +70,11 @@ jobs:
           { echo "version=$ver"; echo "code=$code"; echo "core=$(git rev-parse HEAD:core)"; } | tee -a "$GITHUB_OUTPUT"
 
       # 先查签名：Gradle 找不到密钥会退回调试签名，每次构建都不一样，装过的电视就没法升级
-      - name: Setup keystore
+      - name: Check signing secrets
         env:
           KEYSTORE: ${{ secrets.KEYSTORE }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           [ -n "$KEYSTORE" ] || { echo "缺少签名密钥：先在本机跑一次 scripts/setup-ci.sh" >&2; exit 1; }
-          echo "$KEYSTORE" | base64 --decode > app/keystore.jks
-          { echo "keyAlias=$KEY_ALIAS"; echo "storePassword=$STORE_PASSWORD"; echo "keyPassword=$KEY_PASSWORD"; } >> local.properties
 
       # 内核在私有仓库（子模块 core/）：按子模块记下的提交，用只读部署密钥取
       - name: Checkout core
@@ -120,8 +122,8 @@ jobs:
           MEOWX_ANDROID_ABIS: armeabi-v7a arm64-v8a
         run: |
           bash core/build.sh
+          du -sh "$CARGO_TARGET_DIR"; df -h /
           rm -rf "$CARGO_TARGET_DIR"
-          df -h /
 
       # 编完马上存，后面的步骤失败了重跑也不用再编一遍
       - name: Save core (aar)
@@ -130,6 +132,20 @@ jobs:
         with:
           path: core/build/MeowRustTunnel-multi.aar
           key: ${{ steps.aar.outputs.cache-primary-key }}
+
+      # 签名只写进容器的内存盘，工作区里放链接：工作区在主机磁盘上，任务被中途掐断时清理步骤不会跑
+      - name: Setup keystore
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          umask 077
+          echo "$KEYSTORE" | base64 --decode > /dev/shm/keystore.jks
+          { echo "keyAlias=$KEY_ALIAS"; echo "storePassword=$STORE_PASSWORD"; echo "keyPassword=$KEY_PASSWORD"; } > /dev/shm/local.properties
+          ln -s /dev/shm/keystore.jks app/keystore.jks
+          ln -s /dev/shm/local.properties local.properties
 
       - name: Build APK
         run: ./gradlew --no-daemon :app:assembleRelease -PtvVersion=${{ steps.meta.outputs.version }} -PtvCode=${{ steps.meta.outputs.code }}
@@ -154,9 +170,10 @@ jobs:
           archive: false
           overwrite: true
 
-      # 容器里建的文件属于 root，主机上的 runner 用户清不掉；签名也在里面，用完就删
+      # 容器里建的文件属于 root，主机上的 runner 用户清不掉
       - name: Clean workspace
         if: always()
         run: |
+          rm -f /dev/shm/keystore.jks /dev/shm/local.properties
           find "${GITHUB_WORKSPACE:?}" -mindepth 1 -delete
           chown -R "$(stat -c '%u:%g' "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" || true
