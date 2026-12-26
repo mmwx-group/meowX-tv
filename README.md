@@ -40,7 +40,18 @@ MEOWX_ANDROID_API=23 MEOWX_ANDROID_ABIS="armeabi-v7a arm64-v8a" bash build.sh
 
 升级内核：在 `core/` 里切到新提交并推上去，再提交子模块指针。
 
-更新清单里电视版的写法，安装包必须和清单在同一个站点：
+## 发布到 CDN
+
+打好的包先挂在草稿 Release 上，核对过再发：
+
+```sh
+python3 scripts/publish_cdn.py 0.2.0 --dry-run   # 核对签名、应用 ID、版本、架构，打印清单，不上传
+python3 scripts/publish_cdn.py 0.2.0
+```
+
+包传到 `dl.miaomiaowux.com/meowx/android-tv/`，再更新各端共用的 `latest.json` 里 `android-tv` 一项。App 内更新和两个下载页（app.meowx.net、miaomiaowux.com/docs）都读这份清单，发新版不用改站点。发过的版本不能换内容，有改动就升版本号。
+
+联调更新时自己写一份清单，安装包必须和清单在同一个站点：
 
 ```json
 {"platforms": {"android-tv": {"version": "0.2.0", "files": [{"kind": "apk", "url": "…", "sha256": "…", "size": 0}]}}}

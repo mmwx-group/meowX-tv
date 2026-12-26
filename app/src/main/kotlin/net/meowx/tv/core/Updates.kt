@@ -11,7 +11,7 @@ internal class Updates(home: File, private val kernel: Kernel) {
     private val folder = File(home, "update")
     private var target: File? = null
 
-    /** 清单与手机 / 桌面版是同一份（scripts/publish-r2.sh），电视版在 `platforms["android-tv"]` */
+    /** 清单与手机 / 桌面版是同一份（由 scripts/publish_cdn.py 写），电视版在 `platforms["android-tv"]` */
     fun check(): JSONObject {
         val manifest = JSONObject(kernel.fetch(BuildConfig.UPDATE_URL, "MeowX-TV/${BuildConfig.VERSION_NAME}").text)
         val platform = manifest.optJSONObject("platforms")?.optJSONObject("android-tv") ?: return json("available" to false)
