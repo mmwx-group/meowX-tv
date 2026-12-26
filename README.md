@@ -1,14 +1,14 @@
 # MeowX TV（安卓电视 / 盒子）
 
-MeowX 的安卓电视版：手机扫码登录、网页导入、多份配置、换节点、分应用代理、开机自动连接、App 内更新。设计、测试结果和踩过的坑见 miaomiaowuC 仓库的 `Design/android-tv.md`。
+MeowX 的安卓电视版：手机扫码登录、网页导入、多份配置、换节点、分应用代理、开机自动连接、App 内更新。
 
 - 最低安卓 6（API 23），一个安装包同时带 `armeabi-v7a` 与 `arm64-v8a`
-- 内核用 meowX-core-rs（Rust），跑在单独的 `:core` 进程
+- 内核用 [meowX-rust-core](https://github.com/mmwx-group/meowX-rust-core) 的 `feat/android-tv` 分支（Rust，子模块 `core/`），跑在单独的 `:core` 进程
 - 除内核外不引第三方库，包括 AndroidX：新版默认最低安卓 7
 
 ## 编译
 
-取代码要带子模块（内核在私有仓库 meowX-core-rs）：`git clone --recurse-submodules …`。
+取代码要带子模块：`git clone --recurse-submodules https://github.com/mmwx-group/meowX-tv.git`。
 
 先编内核（要装 Rust 目标 `armv7-linux-androideabi`、`aarch64-linux-android`，NDK 28.2.13676358）：
 
@@ -36,9 +36,9 @@ MEOWX_ANDROID_API=23 MEOWX_ANDROID_ABIS="armeabi-v7a arm64-v8a" bash build.sh
 
 推 tag（`v0.2.0`）或在 Actions 页手动运行 `build`，产物是 `MeowX-TV-<版本>.apk`，挂在本仓库 Releases 页的草稿 `v<版本>` 上（不公开；同版本再跑会覆盖草稿，已发布的版本不许覆盖）。版本号取自 tag，手动运行时取 `app/build.gradle.kts` 里的缺省值；`versionCode` 由版本号算出（0.2.0 → 200）。
 
-第一次用之前跑一次 `scripts/setup-ci.sh`：生成发布签名（存在 `~/.config/meowx/android-tv-release.*`，**一定要备份**）、给内核仓库加只读部署密钥，并写进本仓库的 Actions secrets。
+第一次用之前跑一次 `scripts/setup-ci.sh`：生成发布签名（存在 `~/.config/meowx/android-tv-release.*`，**一定要备份**），并写进本仓库的 Actions secrets。
 
-升级内核：在 `core/` 里切到新提交并推上去，再提交子模块指针。
+升级内核：先把内核导出到 meowX-rust-core（内部仓库的 `scripts/publish-public.py --push`），再在 `core/` 里切到新提交，提交子模块指针。
 
 ## 发布到 CDN
 
@@ -83,6 +83,6 @@ scripts/tv.sh import  <电视 IP>:5555 '<订阅地址>'
 
 ## 许可
 
-GPL-3.0，见 `LICENSE`。`core/VpnRoutes.kt` 与 VPN 服务的写法沿用 meowX-android。
+GPL-3.0，见 `LICENSE`。地理库、旗帜图和内核用到的第三方代码见 `NOTICE.md`，这些声明也打进了安装包（`assets/licenses`，0.1.0 之后的版本）。
 
-节点名里的旗帜在系统字体缺字时用 `assets/flags` 里的图片，来自 [Twemoji](https://github.com/jdecked/twemoji)（CC-BY 4.0），由 `tools/flags.swift` 生成。
+每个版本的源码就是它的 tag，内核是子模块指的那个提交。0.1.0 打包时内核还没公开，对应本仓库的 `b4e7f01` 和 meowX-rust-core 的 `6e45780`：内核与当时用的代码相比，只改了 README、NOTICE、CI 配置和两处测试数据。

@@ -1,3 +1,3 @@
 [submodule "core"]
 	path = core
-	url = https://github.com/mmwx-group/meowX-core-rs.git
+	url = https://github.com/mmwx-group/meowX-rust-core.git

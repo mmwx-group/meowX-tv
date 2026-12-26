@@ -66,7 +66,7 @@ class SettingsPage(host: MainActivity) : Page(host) {
             clipToPadding = false
             setPadding(0, 0, 0, ui.px(20))
             addView(ui.column(account.view, auto.view, way.view, proxy.view, apps.view, diagnose.view, update.view,
-                ui.text("MeowX TV ${BuildConfig.VERSION_NAME} · 开源许可 GPL-3.0", 12, Palette.T3), gap = 10))
+                ui.text("MeowX TV ${BuildConfig.VERSION_NAME} · GPL-3.0 开源 · github.com/mmwx-group/meowX-tv", 12, Palette.T3), gap = 10))
         }, weight(1f, MATCH_PARENT))
         addView(ui.glass(ui.text("用手机发送", 17, bold = true), ui.text("把手机上的登录和配置文件发到这台电视", 12, Palette.T2, lines = 2), qr.view, gap = 9).apply {
             layoutParams = LinearLayout.LayoutParams(ui.px(270), WRAP_CONTENT).apply { leftMargin = ui.px(28) }

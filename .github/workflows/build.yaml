@@ -3,10 +3,9 @@ name: build
 # 安卓电视版安装包：一个 APK 同时带 armeabi-v7a 与 arm64-v8a，最低安卓 6。
 # 打 tag（v0.2.0）或手动触发；产物挂在草稿 Release（v<版本>）上，要公开得自己去点发布。
 # 不用 Actions artifacts：组织的 artifact 额度是全组仓库共用的，满了就传不上去；Release 附件不占它。
-# 需要的 secret 由 scripts/setup-ci.sh 一次配好：CORE_DEPLOY_KEY、KEYSTORE、KEY_ALIAS、STORE_PASSWORD、KEY_PASSWORD。
+# 需要的 secret 由 scripts/setup-ci.sh 一次配好：KEYSTORE、KEY_ALIAS、STORE_PASSWORD、KEY_PASSWORD。
 #
-# 跑在自己的打包机 lax 上（组织级自托管 runner，和别的仓库共用；组织的 GitHub 托管机额度不够）。
-# 工具链、cargo 中间产物都在容器里，跑完随容器删掉；工作区挂在主机上，最后一步清空，签名和代码不留在机器上。
+# 跑在 GitHub 托管机上（公开仓库不计费）。只由推 tag 和手动运行触发，外人的 PR 碰不到签名。
 on:
   push:
     tags:
@@ -23,7 +22,7 @@ env:
 
 jobs:
   apk:
-    runs-on: [self-hosted, Linux, X64, lax]
+    runs-on: ubuntu-latest
     container: ubuntu:24.04
     timeout-minutes: 90
     permissions:
@@ -42,13 +41,6 @@ jobs:
       run:
         shell: bash   # 容器里缺省是 sh
     steps:
-      # lax 和别的仓库共用磁盘，写满了会把别人正在跑的任务一起弄死，不够就别开始
-      - name: Check free disk space
-        run: |
-          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
-          echo "剩余 ${free}G"
-          [ "$free" -ge 8 ] || { echo "打包机 lax 剩余空间不到 8G，先清理再重跑" >&2; exit 1; }
-
       - name: Install build dependencies
         run: |
           apt-get update -q
@@ -58,6 +50,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          submodules: true
 
       # 版本号：tag 去掉 v，没有 tag 就用 app/build.gradle.kts 里的缺省值。
       # versionCode 由版本号算出（0.2.0 → 200、1.0.3 → 10003），版本号变大它就变大，不用另外记
@@ -76,15 +70,6 @@ jobs:
           KEYSTORE: ${{ secrets.KEYSTORE }}
         run: |
           [ -n "$KEYSTORE" ] || { echo "缺少签名密钥：先在本机跑一次 scripts/setup-ci.sh" >&2; exit 1; }
-
-      # 内核在私有仓库（子模块 core/）：按子模块记下的提交，用只读部署密钥取
-      - name: Checkout core
-        uses: actions/checkout@v6
-        with:
-          repository: mmwx-group/meowX-core-rs
-          ref: ${{ steps.meta.outputs.core }}
-          path: core
-          ssh-key: ${{ secrets.CORE_DEPLOY_KEY }}
 
       - name: Setup Android SDK
         run: |
@@ -134,7 +119,7 @@ jobs:
           path: core/build/MeowRustTunnel-multi.aar
           key: ${{ steps.aar.outputs.cache-primary-key }}
 
-      # 签名只写进容器的内存盘，工作区里放链接：工作区在主机磁盘上，任务被中途掐断时清理步骤不会跑
+      # 签名只写进容器的内存盘，工作区里放链接，不落磁盘
       - name: Setup keystore
         env:
           KEYSTORE: ${{ secrets.KEYSTORE }}
@@ -160,6 +145,7 @@ jobs:
           ! grep -q 'CN=Android Debug' signer.txt || { echo "用的是调试签名" >&2; exit 1; }
           "$tools/aapt2" dump badging "$apk" | tee badging.txt | grep -E '^package|SdkVersion|native-code'
           grep -q "native-code: 'arm64-v8a' 'armeabi-v7a'" badging.txt || { echo "少了一种架构" >&2; exit 1; }
+          [ "$(unzip -l "$apk" 'assets/licenses/*' | grep -c 'assets/licenses/.')" = 4 ] || { echo "许可声明不全" >&2; exit 1; }
           mkdir -p dist
           cp "$apk" "dist/MeowX-TV-${{ steps.meta.outputs.version }}.apk"
           sha256sum dist/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
@@ -179,11 +165,3 @@ jobs:
               gh release upload "$tag" dist/*.apk --clobber ;;
             *) echo "$tag 已经发布过，换个版本号再打包" >&2; exit 1 ;;
           esac
-
-      # 容器里建的文件属于 root，主机上的 runner 用户清不掉
-      - name: Clean workspace
-        if: always()
-        run: |
-          rm -f /dev/shm/keystore.jks /dev/shm/local.properties
-          find "${GITHUB_WORKSPACE:?}" -mindepth 1 -delete
-          chown -R "$(stat -c '%u:%g' "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" || true

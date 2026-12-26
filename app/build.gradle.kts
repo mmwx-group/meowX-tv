@@ -10,7 +10,8 @@ val local = Properties().apply {
 }
 
 // 内核：缺省是子模块 core/，本机联调用 local.properties 的 core.dir 指到别的工作树
-val coreAar = rootProject.file(local.getProperty("core.dir") ?: "core").resolve("build/MeowRustTunnel-multi.aar")
+val coreDir = rootProject.file(local.getProperty("core.dir") ?: "core")
+val coreAar = coreDir.resolve("build/MeowRustTunnel-multi.aar")
 
 android {
     namespace = "net.meowx.tv"
@@ -21,8 +22,8 @@ android {
         applicationId = "net.meowx.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = (findProperty("tvCode") as String?)?.toInt() ?: 2
-        versionName = (findProperty("tvVersion") as String?) ?: "0.1.0"
+        versionCode = (findProperty("tvCode") as String?)?.toInt() ?: 101
+        versionName = (findProperty("tvVersion") as String?) ?: "0.1.1"
         ndk.abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         // 老盒子断电后时钟会归零：比安装包还早的时间一定是错的
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
@@ -67,6 +68,18 @@ android {
     // 库解压到磁盘再加载：老系统直接从安装包里加载有兼容问题，下载包也小一半
     packaging { jniLibs.useLegacyPackaging = true }
 }
+
+// 许可声明随安装包走（assets/licenses）：本仓库的 LICENSE 与 NOTICE，加内核的 NOTICE 和第三方许可全文
+val licenses = tasks.register<Copy>("licenses") {
+    from(rootProject.file("LICENSE"), rootProject.file("NOTICE.md"))
+    from(coreDir) {
+        include("NOTICE.md", "THIRD_PARTY_LICENSES.txt")
+        rename { "core-$it" }
+    }
+    into(layout.buildDirectory.dir("licenses/licenses"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("licenses"))
+tasks.named("preBuild") { dependsOn(licenses) }
 
 dependencies {
     // 除内核外不引第三方库（连 AndroidX 也不用）：它们的新版默认最低安卓 7
