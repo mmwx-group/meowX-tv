@@ -1,7 +1,8 @@
 name: build
 
 # 安卓电视版安装包：一个 APK 同时带 armeabi-v7a 与 arm64-v8a，最低安卓 6。
-# 打 tag（v0.2.0）或手动触发；产物只放在 Actions artifacts，不发布。
+# 打 tag（v0.2.0）或手动触发；产物挂在草稿 Release（v<版本>）上，要公开得自己去点发布。
+# 不用 Actions artifacts：组织的 artifact 额度是全组仓库共用的，满了就传不上去；Release 附件不占它。
 # 需要的 secret 由 scripts/setup-ci.sh 一次配好：CORE_DEPLOY_KEY、KEYSTORE、KEY_ALIAS、STORE_PASSWORD、KEY_PASSWORD。
 #
 # 跑在自己的打包机 lax 上（组织级自托管 runner，和别的仓库共用；组织的 GitHub 托管机额度不够）。
@@ -26,7 +27,7 @@ jobs:
     container: ubuntu:24.04
     timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write   # 建草稿 Release
     env:
       DEBIAN_FRONTEND: noninteractive
       HOME: /root
@@ -51,7 +52,7 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update -q
-          apt-get install -y -q --no-install-recommends git ca-certificates curl zip unzip openssh-client \
+          apt-get install -y -q --no-install-recommends git gh ca-certificates curl zip unzip openssh-client \
             build-essential clang libclang-dev cmake pkg-config openjdk-17-jdk-headless
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
@@ -163,12 +164,21 @@ jobs:
           cp "$apk" "dist/MeowX-TV-${{ steps.meta.outputs.version }}.apk"
           sha256sum dist/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/*.apk
-          archive: false
-          overwrite: true
+      # 同版本的草稿直接覆盖；已经公开发布的版本不许覆盖，要改版本号
+      - name: Upload to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          tag=v$VERSION
+          case $(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none) in
+            none) gh release create "$tag" dist/*.apk --draft --target "$GITHUB_SHA" --title "MeowX TV $VERSION" --notes "构建自 $GITHUB_SHA" ;;
+            true)
+              gh release edit "$tag" --target "$GITHUB_SHA" --notes "构建自 $GITHUB_SHA"
+              gh release upload "$tag" dist/*.apk --clobber ;;
+            *) echo "$tag 已经发布过，换个版本号再打包" >&2; exit 1 ;;
+          esac
 
       # 容器里建的文件属于 root，主机上的 runner 用户清不掉
       - name: Clean workspace

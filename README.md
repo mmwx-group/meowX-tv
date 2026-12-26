@@ -34,7 +34,7 @@ MEOWX_ANDROID_API=23 MEOWX_ANDROID_ABIS="armeabi-v7a arm64-v8a" bash build.sh
 
 ## 用 GitHub Actions 打包
 
-推 tag（`v0.2.0`）或在 Actions 页手动运行 `build`，产物是 `MeowX-TV-<版本>.apk`，在该次运行的 Artifacts 里。版本号取自 tag，手动运行时取 `app/build.gradle.kts` 里的缺省值；`versionCode` 由版本号算出（0.2.0 → 200）。
+推 tag（`v0.2.0`）或在 Actions 页手动运行 `build`，产物是 `MeowX-TV-<版本>.apk`，挂在本仓库 Releases 页的草稿 `v<版本>` 上（不公开；同版本再跑会覆盖草稿，已发布的版本不许覆盖）。版本号取自 tag，手动运行时取 `app/build.gradle.kts` 里的缺省值；`versionCode` 由版本号算出（0.2.0 → 200）。
 
 第一次用之前跑一次 `scripts/setup-ci.sh`：生成发布签名（存在 `~/.config/meowx/android-tv-release.*`，**一定要备份**）、给内核仓库加只读部署密钥，并写进本仓库的 Actions secrets。
 
