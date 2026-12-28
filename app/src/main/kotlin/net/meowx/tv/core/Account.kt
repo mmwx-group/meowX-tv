@@ -10,9 +10,19 @@ import java.io.IOException
 internal class SessionExpired : IOException("登录已过期，请重新登录")
 
 /** 妙妙屋X 主控账户，存 `account.json`。请求都走内核的加密通道（`meowPanelRpc`）。 */
-internal class Account(home: File, private val kernel: Kernel, private val profiles: Profiles) {
+internal class Account(
+    home: File, private val kernel: Kernel, private val profiles: Profiles,
+    private val onRegistrationFailure: () -> Unit
+) {
     private val file = File(home, "account.json")
     @Volatile private var data = file.readJson()
+    @Volatile private var pending: Pair<String, String>? = null
+
+    // 主动注销后仍记住地址，不能据此向该地址发送安装标识。
+    val subscriptionBase: String get() {
+        val account = data
+        return if (account.has("token")) account.text("base") else ""
+    }
 
     val base: String get() = data.text("base")
     val token: String get() = data.text("token")
@@ -30,7 +40,7 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
         val reply = kernel.objectOf("meowPanelRpc", json("base" to base, "path" to path, "method" to method,
             "payload" to payload, "token" to token, "agent" to Profiles.USER_AGENT.substringAfter(' ')))
         val body = reply.opt("body") as? JSONObject ?: json("data" to reply.opt("body"))
-        if (token.isNotEmpty() && token == this.token && body.text("error").equals("unauthorized", true)) {
+        if (token.isNotEmpty() && token == this.token && base == this.base && path != CAPABILITIES && body.text("error").equals("unauthorized", true)) {
             // 只清 token：正在用的订阅不能因为登录过期突然没了
             save(JSONObject(data.toString()).put("token", ""))
             throw SessionExpired()
@@ -43,9 +53,14 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
 
     /** 登录成功返回空串；要两步验证返回它的一次性令牌 */
     private fun finish(base: String, body: JSONObject): String {
-        if (body.optBoolean("requires_2fa")) return body.text("two_factor_token")
+        if (body.optBoolean("requires_2fa")) {
+            val ticket = body.text("two_factor_token").ifEmpty { throw IOException("二步验证凭据无效") }
+            pending = base to ticket
+            return ticket
+        }
         val token = body.text("token")
         if (token.isEmpty()) throw failure(body, "登录失败")
+        pending = null
         save(json("base" to base, "token" to token, "username" to body.text("username"),
             "nickname" to body.text("nickname"), "avatar" to body.text("avatar_url")))
         return ""
@@ -53,12 +68,14 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
 
     fun login(host: String, username: String, password: String): String {
         val base = normalize(host)
+        pending = null
         return finish(base, rpc(base, "/login", json("username" to username, "password" to password,
             "remember_me" to true, "turnstile_token" to "")))
     }
 
     fun second(host: String, ticket: String, code: String, recovery: Boolean): String {
         val base = normalize(host)
+        if (pending != (base to ticket)) throw IOException("登录验证已过期，请重新登录")
         return finish(base, if (recovery) rpc(base, "/login/recovery", json("two_factor_token" to ticket, "recovery_code" to code))
             else rpc(base, "/login/2fa", json("two_factor_token" to ticket, "code" to code)))
     }
@@ -73,7 +90,11 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
     }
 
     /** 账户下的订阅 */
-    fun subscriptions(): List<JSONObject> {
+    fun subscriptions(): List<JSONObject> = subscriptions(data)
+
+    private fun subscriptions(account: JSONObject): List<JSONObject> {
+        val base = account.text("base")
+        val token = account.text("token")
         if (token.isEmpty()) return emptyList()
         val body = rpc(base, "/subscriptions", method = "GET", token = token)
         val list = listOf("subscriptions", "items", "data").firstNotNullOfOrNull { body.optJSONArray(it) }
@@ -82,6 +103,11 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
     }
 
     fun url(subscription: JSONObject): String {
+        val account = data
+        return url(subscription, account.text("base")) { subscriptionToken(account) }
+    }
+
+    private fun url(subscription: JSONObject, base: String, subscriptionToken: () -> String): String {
         val path = subscription.text("subscription_path")
         if (path.isEmpty()) {
             return Uri.parse("$base/api/clash/subscribe").buildUpon().appendQueryParameter("token", subscriptionToken())
@@ -96,8 +122,8 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
         return uri.buildUpon().appendQueryParameter("token", subscriptionToken()).build().toString()
     }
 
-    private fun subscriptionToken(): String {
-        val body = rpc(base, "/user/token", method = "GET", token = token)
+    private fun subscriptionToken(account: JSONObject): String {
+        val body = rpc(account.text("base"), "/user/token", method = "GET", token = account.text("token"))
         return body.text("token").ifEmpty { throw failure(body, "拿不到订阅令牌") }
     }
 
@@ -106,13 +132,51 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
 
     /** 登录后：账户里正好一份订阅、本机又没有配置时直接导入。返回导入了没有 */
     fun importOnly(): Boolean {
-        if (profiles.all().isNotEmpty()) return false
-        import(subscriptions().singleOrNull() ?: return false)
-        return true
+        val account = data
+        if (account.text("token").isEmpty()) return false
+        val list = if (profiles.all().isEmpty()) subscriptions(account) else null
+        if (account !== data) return false
+        val only = list?.singleOrNull()
+        if (only != null) {
+            import(only) // 正常导入已经携带安装标识，不重复登记
+            return true
+        }
+        registerAfterLogin(account, list)
+        return false
+    }
+
+    /** 账号已绑定但不应自动切换配置时，只向已确认开启设备管理的主控取订阅。 */
+    fun registerAfterLogin(account: JSONObject = data, known: List<JSONObject>? = null) {
+        val base = account.text("base")
+        val token = account.text("token")
+        if (token.isEmpty() || !base.startsWith("https://") || known?.isEmpty() == true) return
+        kotlin.concurrent.thread(name = "login-device", isDaemon = true) {
+            if (account !== data) return@thread
+            val enabled = runCatching {
+                rpc(base, CAPABILITIES, method = "GET", token = token).opt("enabled") == true
+            }.getOrDefault(false)
+            if (!enabled || account !== data) return@thread
+            try {
+                val fullToken by lazy { subscriptionToken(account) }
+                for (sub in known ?: subscriptions(account)) {
+                    if (account !== data) return@thread
+                    if (sub.text("filename").isEmpty() && sub.text("subscription_path").isEmpty()) continue
+                    val probe = url(sub, base) { "" }
+                    if (SubscriptionDevice.trustedOrigin(probe, base) == null) continue
+                    val link = url(sub, base) { fullToken }
+                    if (account !== data) return@thread
+                    if (profiles.registerDevice(link, base) { account === data }) return@thread
+                }
+            } catch (_: Exception) {
+                // 拒绝或撤销后不再换链接、移除标识或改写用户配置。
+                if (account === data) onRegistrationFailure()
+            }
+        }
     }
 
     /** 主动退出：从这个主控导入的配置一起删掉，用户的配置不该留在电视上 */
     fun logout() {
+        pending = null
         val host = Profiles.host(base)
         if (host.isNotEmpty()) {
             profiles.remove(profiles.all().filter { Profiles.host(it.text("url")) == host }.map { it.text("id") }.toSet())
@@ -122,6 +186,7 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
     }
 
     companion object {
+        private const val CAPABILITIES = "/user/subscription-devices?capabilities=1"
         private val PAGES = setOf("login", "app-login", "change-password", "settings", "nodes", "packages", "subscription",
             "subscribe-files", "user-exits", "user", "dashboard", "subscriptions", "x", "t", "api")
 

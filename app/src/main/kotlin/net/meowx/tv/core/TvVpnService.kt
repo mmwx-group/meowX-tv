@@ -53,11 +53,17 @@ class TvVpnService : VpnService() {
     private val prefs by lazy { Prefs(filesDir) }
     private val profiles: Profiles by lazy {
         Profiles(filesDir, kernel, SubscriptionDevice(
-            panel = { account.base },
+            panel = { account.subscriptionBase },
             identity = { origin -> SubscriptionIdentity.readOrCreate(this, origin) }
         ))
     }
-    private val account by lazy { Account(filesDir, kernel, profiles) }
+    private val account by lazy {
+        Account(filesDir, kernel, profiles) {
+            android.os.Handler(mainLooper).post {
+                android.widget.Toast.makeText(this, "设备登记失败，请刷新订阅重试", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     private val realtime by lazy { Realtime(kernel, profiles, account) }
     private val systemProxy by lazy { SystemProxy(this, prefs) }
     private val updates by lazy { Updates(filesDir, kernel) }
@@ -477,7 +483,7 @@ class TvVpnService : VpnService() {
     /** 密码登录成功后同扫码：账户里只有一份订阅就直接导入 */
     private fun loggedIn(ticket: String) {
         if (ticket.isNotEmpty()) return
-        runCatching { account.importOnly() }.onFailure { Log.w(TAG, "import after login: ${it.message}") }
+        runCatching { account.importOnly() }.onFailure { Log.w(TAG, "import after login failed") }
         worker.execute(::profileChanged)
     }
 

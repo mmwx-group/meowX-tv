@@ -112,6 +112,9 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
             kernel.syncClock()
             account.loginLink(login)
             good += "已登录 ${account.json().text("name")}"
+            if (urls.isNotEmpty() && urls.none { SubscriptionDevice.trustedOrigin(it, account.base) != null }) {
+                account.registerAfterLogin()
+            }
             if (urls.isEmpty()) try {
                 if (account.importOnly()) good += "已导入订阅"
             } catch (e: Exception) {

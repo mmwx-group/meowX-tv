@@ -67,6 +67,14 @@ internal class Profiles(
         return urls.size - failed.size to failed
     }
 
+    /** 登录登记只读响应头，绝不保存或切换配置，不回退到通用下载。 */
+    fun registerDevice(url: String, base: String, current: () -> Boolean): Boolean {
+        if (!current() || SubscriptionDevice.trustedOrigin(url, base) == null) return false
+        val get = devices?.forSubscription(url, false) ?: return false
+        if (!current()) return false
+        return (get(USER_AGENT).header("x-meowx-device-id").toLongOrNull() ?: 0) > 0
+    }
+
     /** 直接给正文的（ADB 导入、测试用），没有地址，也就不能更新 */
     fun importText(text: String, name: String): JSONObject {
         kernel.validate(text)
