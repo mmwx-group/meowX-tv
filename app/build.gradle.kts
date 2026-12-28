@@ -70,11 +70,19 @@ android {
 }
 
 // 许可声明随安装包走（assets/licenses）：本仓库的 LICENSE 与 NOTICE，加内核的 NOTICE 和第三方许可全文
-val licenses = tasks.register<Copy>("licenses") {
+val licenses = tasks.register<Sync>("licenses") {
     from(rootProject.file("LICENSE"), rootProject.file("NOTICE.md"))
     from(coreDir) {
         include("NOTICE.md", "THIRD_PARTY_LICENSES.txt")
         rename { "core-$it" }
+    }
+    // 本地联调包可以随 AAR 提供源码说明；正常子模块构建按 tag 取源码。
+    if (local.getProperty("core.dir") != null) {
+        from(coreDir.resolve("build/core-SOURCE.txt"))
+    }
+    from(coreDir.resolve("chromium-net")) {
+        include("LICENSE", "licenses/*.txt")
+        into("chromium-net")
     }
     into(layout.buildDirectory.dir("licenses/licenses"))
 }
