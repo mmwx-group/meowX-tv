@@ -31,7 +31,9 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
             stop()
             return json("error" to "电视没有连上局域网，连上后二维码会自动出现")
         }
-        if (address != host || worker == null) start(address)
+        // 等旧线程退出后再开新监听，避免把旧请求的 reply 发到新会话。
+        if (host.isNotEmpty() && address != host) stop()
+        if (worker == null) start(address)
         return json("qr" to qr, "message" to message, "ok" to ok, "busy" to busy, "received" to received)
     }
 
@@ -50,6 +52,11 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
         host = ""
         qr = null
         message = ""
+        // 导入第一份配置后欢迎页就可能关闭。保留正在处理的连接，待手机收到结果再关。
+        if (!busy) stopListening()
+    }
+
+    private fun stopListening() {
         runCatching { kernel.action("meowPair", json("op" to "stop")) }
     }
 
@@ -68,23 +75,36 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
                 Thread.sleep(500)
                 continue
             }
-            busy = true
-            message = "正在处理手机发来的内容…"
-            val (done, text) = runCatching { accept(payload) }.getOrElse { false to (it.message ?: "处理失败") }
-            ok = done
-            message = text
             synchronized(this) {
-                runCatching { kernel.objectOf("meowPair", json("op" to "reply", "ok" to done, "message" to text)) }
-                    .onSuccess { if (host.isNotEmpty()) show(it) }
+                if (host.isEmpty()) {
+                    worker = null
+                    return
+                }
+                busy = true
+                message = "正在处理手机发来的内容…"
             }
-            if (done) received++
-            busy = false
+            val (done, text) = runCatching { accept(payload) }.getOrElse { false to (it.message ?: "处理失败") }
+            synchronized(this) {
+                val result = runCatching {
+                    val reply = kernel.objectOf("meowPair", json("op" to "reply", "ok" to done, "message" to text))
+                    if (host.isNotEmpty()) show(reply)
+                }
+                busy = false
+                if (done) received++
+                if (host.isEmpty()) stopListening()
+                else if (result.isFailure) stop()
+                else {
+                    ok = done
+                    message = text
+                }
+            }
         }
     }
 
     private fun accept(payload: JSONObject): Pair<Boolean, String> {
         val login = payload.text("login")
-        val urls = payload.optJSONArray("subscriptions").strings().map(String::trim).filter(String::isNotEmpty).distinct().take(20)
+        val urls = payload.optJSONArray("subscriptions").strings().map(String::trim).filter(String::isNotEmpty).distinct()
+        if (urls.size > 20) throw IOException("一次最多发送 20 份订阅，请少选几份再试")
         if (login.isEmpty() && urls.isEmpty()) throw IOException("手机没有发来登录或订阅")
         val good = mutableListOf<String>()
         val bad = mutableListOf<String>()
@@ -92,7 +112,11 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
             kernel.syncClock()
             account.loginLink(login)
             good += "已登录 ${account.json().text("name")}"
-            if (urls.isEmpty() && account.importOnly()) good += "已导入订阅"
+            if (urls.isEmpty()) try {
+                if (account.importOnly()) good += "已导入订阅"
+            } catch (e: Exception) {
+                bad += "自动导入订阅失败：${e.message}"
+            }
         } catch (e: Exception) {
             bad += "登录失败：${e.message}"
         }
