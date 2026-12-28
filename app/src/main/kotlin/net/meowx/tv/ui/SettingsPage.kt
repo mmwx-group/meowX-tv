@@ -55,6 +55,7 @@ class SettingsPage(host: MainActivity) : Page(host) {
     private val way = Row("连接方式") { switchWay() }
     private val proxy = Row("本机代理怎么用") { host.push(ProxyPage(host)) }
     private val apps = Row("分应用代理") { host.push(AppsPage(host)) }
+    private val mkcloud = Row("Mkcloud IP 白名单") { MkcloudDialog(host).show() }
     private val diagnose = Row("诊断与测速") { host.push(DiagnosticsPage(host)) }
     private val update = Row("检查更新") { host.push(UpdatePage(host)) }
     private val qr = QrPanel(host, 190)
@@ -65,7 +66,7 @@ class SettingsPage(host: MainActivity) : Page(host) {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
             setPadding(0, 0, 0, ui.px(20))
-            addView(ui.column(account.view, auto.view, way.view, proxy.view, apps.view, diagnose.view, update.view,
+            addView(ui.column(account.view, auto.view, way.view, proxy.view, apps.view, mkcloud.view, diagnose.view, update.view,
                 ui.text("MeowX TV ${BuildConfig.VERSION_NAME} · GPL-3.0 开源 · github.com/mmwx-group/meowX-tv", 12, Palette.T3), gap = 10))
         }, weight(1f, MATCH_PARENT))
         addView(ui.glass(ui.text("用手机发送", 17, bold = true), ui.text("把手机上的登录和配置文件发到这台电视", 12, Palette.T2, lines = 2), qr.view, gap = 9).apply {
@@ -125,6 +126,7 @@ class SettingsPage(host: MainActivity) : Page(host) {
             "skip" -> apps.set("排除 $chosen 个", "选中的应用直连，别的走代理")
             else -> apps.set("全部应用", "可以让某些应用不走代理，或者只让某些应用走代理")
         }
+        mkcloud.set("", "配置产品密钥，网络变化时自动添加直连公网 IPv4")
         diagnose.set("", "安卓 ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}")
         update.set(host.newVersion.ifEmpty { "" }.let { if (it.isEmpty()) "" else "有新版本 $it" }, "当前版本 ${BuildConfig.VERSION_NAME}")
     }

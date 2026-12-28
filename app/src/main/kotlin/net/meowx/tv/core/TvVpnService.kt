@@ -49,6 +49,7 @@ class TvVpnService : VpnService() {
     }
 
     private val kernel by lazy { Kernel(this) }
+    private val mkcloud by lazy { Mkcloud(this, kernel) }
     private val prefs by lazy { Prefs(filesDir) }
     private val profiles: Profiles by lazy {
         Profiles(filesDir, kernel, SubscriptionDevice(
@@ -90,6 +91,7 @@ class TvVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        mkcloud.start()
         // 上次是被杀的：系统代理还指着已经没了的端口。要恢复连接的话马上会重新设上
         worker.execute { if (state != "connected") runCatching { systemProxy.clear() } }
         worker.scheduleWithFixedDelay(::upkeep, 1, 1, TimeUnit.MINUTES)
@@ -134,6 +136,7 @@ class TvVpnService : VpnService() {
     override fun onDestroy() {
         // 能走到这里就不是被杀
         worker.execute { teardown(); if (state == "connected") soak.end("服务被系统停止"); state = "idle" }
+        mkcloud.stop()
         worker.shutdown()
         super.onDestroy()
     }
@@ -154,6 +157,7 @@ class TvVpnService : VpnService() {
             state = "connected"
             since = SystemClock.elapsedRealtime()
             soak.begin(reason)
+            mkcloud.changed()
             startService(Intent(this, KeepAlive::class.java))
             foreground()
             runCatching { realtime.configure() }
@@ -325,6 +329,7 @@ class TvVpnService : VpnService() {
     private fun networkChanged(next: Network) = worker.execute {
         if (state != "connected" || next == network) return@execute
         network = next
+        mkcloud.changed()
         runCatching { kernel.action("closeConnections", JSONObject().put("networkChange", true)) }
         if (tunnel?.changeNetwork(next) == true) return@execute
         try {
@@ -391,6 +396,7 @@ class TvVpnService : VpnService() {
 
     private fun handle(method: String, a: JSONObject): Any? = when (method) {
         "state" -> state()
+        "mkcloud" -> mkcloud.action(a)
         "stats" -> json("pssKb" to android.os.Debug.getPss(), "cpuMs" to Process.getElapsedCpuTime(), "ipv6" to ipv6)
 
         "groups" -> { loaded(); kernel.groups() }
