@@ -118,7 +118,7 @@ internal class Profiles(home: File, private val kernel: Kernel) {
         /** 开头的 mihomo/1.19.0 位置别动：订阅服务按它认格式；妙妙屋X 主控认 `MeowX/` */
         val USER_AGENT = "mihomo/1.19.0 MeowX/${BuildConfig.VERSION_NAME} (Android TV)"
         private val SCHEMES = setOf("vmess", "vless", "ss", "ssr", "trojan", "hysteria", "hysteria2", "hy2", "tuic", "anytls",
-            "wireguard", "socks5", "mieru")
+            "wireguard", "socks5", "mieru", "xwan")
 
         fun host(url: String): String = runCatching { URI(url.trim()).host }.getOrNull()?.lowercase().orEmpty()
 
