@@ -19,8 +19,20 @@ internal class SubscriptionDevice(
 
     /** 同一次取订阅的原始 UA 和兼容 UA 共用一个安装凭据。 */
     fun forSubscription(url: String, push: Boolean): ((String) -> Reply)? {
-        val base = panel()
-        val origin = trustedOrigin(url, base) ?: return null
+        val target = runCatching { URI(url) }.getOrNull()
+            ?: throw IOException("订阅地址格式无效")
+        val source = panel()
+        if (isManualLink(target)) {
+            if (origin(target) == null || target.rawFragment != null || hasParam(target, "token")) {
+                throw IOException("请使用有效的 HTTPS 设备专属链接，不能混用完整订阅令牌")
+            }
+            return { ua ->
+                val headers = mutableMapOf("User-Agent" to ua)
+                if (push) headers["mmwx-refresh"] = "push"
+                fetch(target, null, headers)
+            }
+        }
+        val origin = trustedOrigin(url, source) ?: return null
         val key = try {
             identity(origin).also { check(KEY.matches(it)) }
         } catch (_: Exception) {
@@ -33,11 +45,11 @@ internal class SubscriptionDevice(
                 "X-MeowX-Device-Key" to key
             )
             if (push) headers["mmwx-refresh"] = "push"
-            fetch(URI(url), base, headers)
+            fetch(target, source, headers)
         }
     }
 
-    private fun fetch(initial: URI, base: String, headers: Map<String, String>): Reply {
+    private fun fetch(initial: URI, source: String?, headers: Map<String, String>): Reply {
         var target = initial
         repeat(6) {
             val response = try {
@@ -49,7 +61,7 @@ internal class SubscriptionDevice(
                 200 -> return response.reply ?: throw IOException("订阅响应无效")
                 301, 302, 303, 307, 308 -> {
                     val next = runCatching { target.resolve(response.location ?: error("missing")) }.getOrNull()
-                    if (next == null || trustedOrigin(next.toString(), base) == null) {
+                    if (source == null || next == null || trustedOrigin(next.toString(), source) == null) {
                         throw IOException("主控订阅跳转地址不受信任，已保留原配置")
                     }
                     target = next
@@ -79,19 +91,23 @@ internal class SubscriptionDevice(
             return "https://$host" + if (u.port == -1 || u.port == 443) "" else ":${u.port}"
         }
 
+        private fun hasParam(uri: URI, key: String) = uri.rawQuery.orEmpty().split('&').any {
+            URLDecoder.decode(it.substringBefore('='), "UTF-8").equals(key, true)
+        }
+
+        internal fun isManualLink(uri: URI) =
+            uri.path.orEmpty().trimEnd('/').endsWith("/api/user/device-subscribe") || hasParam(uri, "device_token")
+
         internal fun trustedOrigin(url: String, panel: String): String? = runCatching {
             val target = URI(url)
             val base = URI(panel)
             val source = origin(base) ?: return null
-            if (origin(target) != source || target.normalize() != target) return null
-            // 反代前缀属于已登录主控，不能向同域其他应用转发凭据。
-            val prefix = base.rawPath.orEmpty().trimEnd('/')
-            if (!target.rawPath.startsWith(prefix) || !PATH.matches(target.rawPath.substring(prefix.length))) return null
-            if (Regex("%(?:2f|5c)", RegexOption.IGNORE_CASE).containsMatchIn(target.rawPath)) return null
-            if (target.path.split('/').any { it == "." || it == ".." }) return null
-            if (target.rawQuery.orEmpty().split('&').any {
-                    URLDecoder.decode(it.substringBefore('='), "UTF-8").equals("device_token", true)
-                }) return null
+            if (base.rawQuery != null || base.rawFragment != null || base.normalize() != base) return null
+            if (origin(target) != source || target.normalize() != target || target.rawFragment != null) return null
+            val prefix = base.rawPath.trimEnd('/')
+            if (!target.rawPath.startsWith("$prefix/") || !PATH.matches(target.rawPath.removePrefix(prefix))) return null
+            if (Regex("%(?:2f|5c|2e)", RegexOption.IGNORE_CASE).containsMatchIn(target.rawPath)) return null
+            if (isManualLink(target)) return null
             source
         }.getOrNull()
 
