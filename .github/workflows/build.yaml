@@ -145,7 +145,7 @@ jobs:
           ! grep -q 'CN=Android Debug' signer.txt || { echo "用的是调试签名" >&2; exit 1; }
           "$tools/aapt2" dump badging "$apk" | tee badging.txt | grep -E '^package|SdkVersion|native-code'
           grep -q "native-code: 'arm64-v8a' 'armeabi-v7a'" badging.txt || { echo "少了一种架构" >&2; exit 1; }
-          [ "$(unzip -l "$apk" 'assets/licenses/*' | grep -c 'assets/licenses/.')" = 4 ] || { echo "许可声明不全" >&2; exit 1; }
+          bash scripts/verify-apk-licenses.sh "$apk"
           mkdir -p dist
           cp "$apk" "dist/MeowX-TV-${{ steps.meta.outputs.version }}.apk"
           sha256sum dist/*.apk | tee -a "$GITHUB_STEP_SUMMARY"
