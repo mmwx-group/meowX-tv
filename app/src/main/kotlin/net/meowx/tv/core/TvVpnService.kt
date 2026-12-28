@@ -50,7 +50,12 @@ class TvVpnService : VpnService() {
 
     private val kernel by lazy { Kernel(this) }
     private val prefs by lazy { Prefs(filesDir) }
-    private val profiles by lazy { Profiles(filesDir, kernel) }
+    private val profiles: Profiles by lazy {
+        Profiles(filesDir, kernel, SubscriptionDevice(
+            panel = { account.base },
+            identity = { origin -> SubscriptionIdentity.readOrCreate(this, origin) }
+        ))
+    }
     private val account by lazy { Account(filesDir, kernel, profiles) }
     private val realtime by lazy { Realtime(kernel, profiles, account) }
     private val systemProxy by lazy { SystemProxy(this, prefs) }

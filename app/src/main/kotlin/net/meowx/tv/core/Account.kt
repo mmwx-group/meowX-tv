@@ -89,7 +89,7 @@ internal class Account(home: File, private val kernel: Kernel, private val profi
         }
         val uri = Uri.parse(if (path.startsWith("/")) base + path else "$base/$path")
         // 短链自带凭证，原样用；其余要补订阅令牌，不然主控回「订阅已过期」的占位配置
-        if (uri.path.orEmpty().startsWith("/x/") || uri.getQueryParameter("token") != null) return uri.toString()
+        if (path.removePrefix("/").startsWith("x/") || uri.getQueryParameter("token") != null) return uri.toString()
         return uri.buildUpon().appendQueryParameter("token", subscriptionToken()).build().toString()
     }
 

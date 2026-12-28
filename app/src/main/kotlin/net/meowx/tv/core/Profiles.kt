@@ -15,7 +15,11 @@ import java.util.UUID
  * 一条清单：id、name、named（用户端指定过名字，更新时不被 profile-title 盖掉）、url、updated、used、total、expire、interval，
  * 以及主控给的 key / rev / realtimeUrl / realtime（实时推送用，规格 miaomiaowuC Design/entry-realtime.md §2.3）。
  */
-internal class Profiles(home: File, private val kernel: Kernel) {
+internal class Profiles(
+    home: File,
+    private val kernel: Kernel,
+    private val devices: SubscriptionDevice? = null
+) {
     private val index = File(home, "profiles.json")
     private val folder = File(home, "profiles")
     private var data = index.readJson()
@@ -77,9 +81,10 @@ internal class Profiles(home: File, private val kernel: Kernel) {
     fun refresh(entry: JSONObject, push: Boolean = false): JSONObject {
         val url = entry.text("url")
         if (url.isEmpty()) throw IOException("这份配置没有订阅地址，不能更新")
-        var reply = kernel.fetch(url, USER_AGENT, push)
+        val request = devices?.forSubscription(url, push) ?: { ua: String -> kernel.fetch(url, ua, push) }
+        var reply = request(USER_AGENT)
         // 有的服务看 UA 里有没有 clash 决定给什么：给成分享链接时换个 UA 再要一次
-        if (isShareLinks(reply.text)) reply = kernel.fetch(url, "clash.meta", push)
+        if (isShareLinks(reply.text)) reply = request("clash.meta")
         if (isShareLinks(reply.text)) throw IOException("订阅返回的是分享链接列表，不是 Clash 配置，暂不支持；请换用 Clash 格式的订阅地址")
         kernel.validate(reply.text)
         val next = JSONObject(entry.toString())
