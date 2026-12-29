@@ -1,19 +1,15 @@
 package net.meowx.tv.core
 
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
-import javax.net.ssl.HttpsURLConnection
 
 /** 仅限已登录主控的原订阅。账号和设备的归属由主控判定。 */
 internal class SubscriptionDevice(
     private val panel: () -> String,
     private val identity: (String) -> String,
-    private val get: (URI, Map<String, String>) -> Response = ::secureGet
+    private val get: (URI, Map<String, String>) -> Response = { uri, headers -> subscriptionGet(uri, headers, null) }
 ) {
     class Response(val status: Int, val location: String? = null, val reply: Reply? = null)
 
@@ -110,36 +106,5 @@ internal class SubscriptionDevice(
             if (isManualLink(target)) return null
             source
         }.getOrNull()
-
-        // 旧内核的通用直连会自动转发自定义头。设备订阅单独使用平台 TLS 并逐跳验证，禁用响应缓存。
-        private fun secureGet(uri: URI, headers: Map<String, String>): Response {
-            val conn = uri.toURL().openConnection() as HttpsURLConnection
-            try {
-                conn.instanceFollowRedirects = false
-                conn.useCaches = false
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 30_000
-                headers.forEach { (name, value) -> conn.setRequestProperty(name, value) }
-                val status = conn.responseCode
-                if (status != 200) return Response(status, conn.getHeaderField("Location"))
-                val body = ByteArrayOutputStream()
-                conn.inputStream.use { stream ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = stream.read(buf)
-                        if (n < 0) break
-                        if (body.size() + n > 64 * 1024 * 1024) throw IOException("订阅内容过大")
-                        body.write(buf, 0, n)
-                    }
-                }
-                val meta = JSONObject()
-                conn.headerFields.forEach { (name, values) ->
-                    if (name != null) meta.put(name.lowercase(Locale.ROOT), JSONArray(values))
-                }
-                return Response(status, reply = Reply(body.toString("UTF-8"), meta))
-            } finally {
-                conn.disconnect()
-            }
-        }
     }
 }

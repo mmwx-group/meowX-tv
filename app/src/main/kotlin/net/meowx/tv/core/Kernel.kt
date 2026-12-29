@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-/** 一次直连请求的应答；头名小写 */
+/** 一次请求的应答；头名小写 */
 internal class Reply(val text: String, private val headers: JSONObject) {
     fun header(name: String): String = headers.optJSONArray(name)?.optString(0).orEmpty().trim()
 }
@@ -91,7 +91,7 @@ internal class Kernel(private val context: Context) {
         if (clockWrong()) runCatching { objectOf("meowClock", json("floor" to BuildConfig.BUILD_TIME / 1000, "urls" to JSONArray(CLOCKS))) }
     }
 
-    // MARK: 联网：安卓 7.0 及更早的系统不认 Let's Encrypt 的证书，所有请求都由内核发
+    // MARK: 内核直连：绕过 VPN，并用内核自带的根证书兼容老电视
 
     fun fetch(url: String, userAgent: String, push: Boolean = false): Reply {
         if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) throw IOException("地址要以 http:// 或 https:// 开头")

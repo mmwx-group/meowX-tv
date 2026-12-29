@@ -93,4 +93,7 @@ dependencies {
     // 除内核外不引第三方库（连 AndroidX 也不用）：它们的新版默认最低安卓 7
     require(coreAar.isFile) { "找不到内核：$coreAar。先在内核目录跑 MEOWX_ANDROID_API=23 MEOWX_ANDROID_ABIS=\"armeabi-v7a arm64-v8a\" bash build.sh" }
     implementation(files(coreAar))
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20180813")
 }

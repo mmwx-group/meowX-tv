@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.Proxy
 import java.net.URI
 import java.util.UUID
 
@@ -18,7 +19,8 @@ import java.util.UUID
 internal class Profiles(
     home: File,
     private val kernel: Kernel,
-    private val devices: SubscriptionDevice? = null
+    private val devices: SubscriptionDevice? = null,
+    private val route: () -> Proxy? = { null }
 ) {
     private val index = File(home, "profiles.json")
     private val folder = File(home, "profiles")
@@ -89,7 +91,9 @@ internal class Profiles(
     fun refresh(entry: JSONObject, push: Boolean = false): JSONObject {
         val url = entry.text("url")
         if (url.isEmpty()) throw IOException("这份配置没有订阅地址，不能更新")
-        val request = devices?.forSubscription(url, push) ?: { ua: String -> kernel.fetch(url, ua, push) }
+        val request = devices?.forSubscription(url, push) ?: { ua: String ->
+            fetchSubscription(url, ua, push, route(), kernel::fetch)
+        }
         var reply = request(USER_AGENT)
         // 有的服务看 UA 里有没有 clash 决定给什么：给成分享链接时换个 UA 再要一次
         if (isShareLinks(reply.text)) reply = request("clash.meta")

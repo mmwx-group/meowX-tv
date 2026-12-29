@@ -54,8 +54,9 @@ class TvVpnService : VpnService() {
     private val profiles: Profiles by lazy {
         Profiles(filesDir, kernel, SubscriptionDevice(
             panel = { account.subscriptionBase },
-            identity = { origin -> SubscriptionIdentity.readOrCreate(this, origin) }
-        ))
+            identity = { origin -> SubscriptionIdentity.readOrCreate(this, origin) },
+            get = { uri, headers -> subscriptionGet(uri, headers, subscriptionRoute()) }
+        ), ::subscriptionRoute)
     }
     private val account by lazy {
         Account(filesDir, kernel, profiles) {
@@ -86,6 +87,10 @@ class TvVpnService : VpnService() {
     @Volatile private var ipv6 = false
     /** 这次连接用的是本机代理（没有隧道） */
     @Volatile private var proxying = false
+
+    // 没连接时看节点也会装载配置，不能拿 kernel.loaded 判断能不能走代理。
+    private fun subscriptionRoute() = subscriptionProxy(state == "connected", proxying, kernel.mode())
+
     // 以下只在 worker 上读写
     private var tun: ParcelFileDescriptor? = null
     private var tunnel: RustTunnel? = null
