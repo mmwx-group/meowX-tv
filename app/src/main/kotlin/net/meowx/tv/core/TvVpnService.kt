@@ -68,7 +68,9 @@ class TvVpnService : VpnService() {
     private val systemProxy by lazy { SystemProxy(this, prefs) }
     private val updates by lazy { Updates(filesDir, kernel) }
     private val pairing by lazy {
-        Pairing(getSystemService(ConnectivityManager::class.java), kernel, account, profiles) { worker.execute(::profileChanged) }
+        Pairing(getSystemService(ConnectivityManager::class.java), kernel, account, profiles, { worker.isShutdown }) {
+            worker.execute(::profileChanged)
+        }
     }
     private val web by lazy {
         WebImport(getSystemService(ConnectivityManager::class.java), kernel, profiles) { worker.execute(::profileChanged) }

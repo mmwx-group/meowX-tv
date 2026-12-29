@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -13,11 +14,16 @@ import kotlin.concurrent.thread
  * 只在二维码画在屏幕上时监听：界面每秒来问一次 [poll]，十几秒没人问就关掉。
  */
 internal class Pairing(private val connectivity: ConnectivityManager, private val kernel: Kernel, private val account: Account,
-                       private val profiles: Profiles, private val changed: () -> Unit) {
+                       private val profiles: Profiles, private val stopped: () -> Boolean,
+                       private val changed: () -> Unit) {
+    private companion object {
+        // meowPair 在整个进程里只有一份。服务重建时，旧线程退出前仍可能在 wait 或 reply。
+        val listening = AtomicBoolean()
+    }
+
     private var host = ""
     private var qr: JSONObject? = null
     private var asked = 0L
-    private var worker: Thread? = null
     @Volatile private var message = ""
     @Volatile private var ok = true
     @Volatile private var busy = false
@@ -25,6 +31,7 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
     @Volatile private var received = 0
 
     @Synchronized fun poll(): JSONObject {
+        if (stopped()) return json()
         asked = SystemClock.elapsedRealtime()
         val address = connectivity.lanAddress()
         if (address.isEmpty()) {
@@ -33,7 +40,15 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
         }
         // 等旧线程退出后再开新监听，避免把旧请求的 reply 发到新会话。
         if (host.isNotEmpty() && address != host) stop()
-        if (worker == null) start(address)
+        if (host.isEmpty() && listening.compareAndSet(false, true)) {
+            try {
+                start(address)
+            } catch (e: Throwable) {
+                stopListening()
+                listening.set(false)
+                throw e
+            }
+        }
         return json("qr" to qr, "message" to message, "ok" to ok, "busy" to busy, "received" to received)
     }
 
@@ -41,8 +56,18 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
         kernel.init()
         val name = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(40)
         show(kernel.objectOf("meowPair", json("op" to "start", "host" to address, "name" to name)))
+        thread(name = "pairing", isDaemon = true) {
+            try {
+                loop()
+            } finally {
+                synchronized(this@Pairing) {
+                    busy = false
+                    stop()
+                    listening.set(false)
+                }
+            }
+        }
         host = address
-        if (worker == null) worker = thread(name = "pairing", isDaemon = true) { loop() }
     }
 
     private fun show(reply: JSONObject) { qr = kernel.objectOf("meowQr", json("text" to reply.getString("url"))) }
@@ -61,8 +86,7 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
     }
 
     @Synchronized private fun idle(): Boolean {
-        if (host.isNotEmpty() && SystemClock.elapsedRealtime() - asked > 15_000) stop()
-        if (host.isEmpty()) worker = null
+        if (stopped() || SystemClock.elapsedRealtime() - asked > 15_000) stop()
         return host.isEmpty()
     }
 
@@ -72,14 +96,11 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
                 kernel.objectOf("meowPair", json("op" to "wait", "timeout_ms" to 3000)).optJSONObject("payload") ?: continue
             } catch (e: Exception) {
                 Log.w(TAG, "pairing: ${e.message}")
-                Thread.sleep(500)
-                continue
+                // 监听已失效，清掉旧码，让下次轮询重新开启。
+                return
             }
             synchronized(this) {
-                if (host.isEmpty()) {
-                    worker = null
-                    return
-                }
+                if (host.isEmpty() || stopped()) return
                 busy = true
                 message = "正在处理手机发来的内容…"
             }
@@ -126,7 +147,7 @@ internal class Pairing(private val connectivity: ConnectivityManager, private va
         val (imported, failed) = profiles.importAll(urls)
         bad += failed
         if (imported > 0) good += "已导入 $imported 份订阅"
-        if (good.isNotEmpty()) changed()
+        if (good.isNotEmpty() && !stopped()) changed()
         return good.isNotEmpty() to (good + bad).joinToString("；")
     }
 }
