@@ -2,7 +2,7 @@
 
 MeowX TV（安卓电视版）以 GNU General Public License v3.0 发布，完整许可证见 `LICENSE`。
 
-源码：<https://github.com/mmwx-group/meowX-tv>，内核 <https://github.com/mmwx-group/meowX-rust-core/tree/bba2ecbcc935e292c0e2c120b66ddb6929a6bdf7>（子模块 `core/`）。如包内有 `assets/licenses/core-SOURCE.txt`，请按该文件获取本地联调内核的准确版本。
+源码：<https://github.com/mmwx-group/meowX-tv>，内核 <https://github.com/mmwx-group/meowX-rust-core/tree/deda8ca6e9073dffb3f6e4ae6a51e334a5d03fb9>（子模块 `core/`）。如包内有 `assets/licenses/core-SOURCE.txt`，请按该文件获取本地联调内核的准确版本。
 
 ## 内核
 
