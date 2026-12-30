@@ -62,7 +62,13 @@ jobs:
           [ "$GITHUB_REF_TYPE" = tag ] && ver=${GITHUB_REF_NAME#v}
           [[ $ver =~ ^([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]] || { echo "版本号要写成 1.2.3：$ver" >&2; exit 1; }
           code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
-          { echo "version=$ver"; echo "code=$code"; echo "core=$(git rev-parse HEAD:core)"; } | tee -a "$GITHUB_OUTPUT"
+          core=$(git rev-parse HEAD:core)
+          test "$core" = "$(git -C core rev-parse HEAD)"
+          url=$(git config -f .gitmodules --get submodule.core.url)
+          for doc in README.md NOTICE.md; do
+            grep -Fq "${url%.git}/tree/$core" "$doc" || { echo "::error::$doc 中的内核源码地址与子模块不一致"; exit 1; }
+          done
+          { echo "version=$ver"; echo "code=$code"; echo "core=$core"; } | tee -a "$GITHUB_OUTPUT"
 
       # 先查签名：Gradle 找不到密钥会退回调试签名，每次构建都不一样，装过的电视就没法升级
       - name: Check signing secrets
