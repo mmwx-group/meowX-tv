@@ -3,7 +3,7 @@
 MeowX 的安卓电视版：手机扫码登录、网页导入、多份配置、换节点、分应用代理、开机自动连接、App 内更新。
 
 - 最低安卓 6（API 23），一个安装包同时带 `armeabi-v7a` 与 `arm64-v8a`
-- 内核用 [meowX-rust-core](https://github.com/mmwx-group/meowX-rust-core) 的 `main` 分支，当前固定到 [`deda8ca6`](https://github.com/mmwx-group/meowX-rust-core/tree/deda8ca6e9073dffb3f6e4ae6a51e334a5d03fb9)（Rust，子模块 `core/`），跑在单独的 `:core` 进程
+- 内核用 [meowX-rust-core](https://github.com/mmwx-group/meowX-rust-core) 的 `main` 分支，当前固定到 [`7eb3710b`](https://github.com/mmwx-group/meowX-rust-core/tree/7eb3710b2f80304912bd72a4a666aaf79881a691)（Rust，子模块 `core/`），跑在单独的 `:core` 进程
 - 除内核外不引第三方库，包括 AndroidX：新版默认最低安卓 7
 
 ## 编译
