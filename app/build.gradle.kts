@@ -22,8 +22,8 @@ android {
         applicationId = "net.meowx.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = (findProperty("tvCode") as String?)?.toInt() ?: 201
-        versionName = (findProperty("tvVersion") as String?) ?: "0.2.1"
+        versionCode = (findProperty("tvCode") as String?)?.toInt() ?: 202
+        versionName = (findProperty("tvVersion") as String?) ?: "0.2.2"
         ndk.abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         // 老盒子断电后时钟会归零：比安装包还早的时间一定是错的
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
